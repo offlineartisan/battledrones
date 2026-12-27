@@ -8,7 +8,7 @@
 - **Overlapping PRs:** Open PRs `#47` and `#51` do not touch `src/link/`.
 - **Host & toolchains:** x86-64 Linux, AMD Ryzen 9 7900X3D 12-Core Processor (24 logical CPUs), Node.js `v26.15.1` (V8 `14.6.202.34-node.59`), Bun `1.5.0` (JavaScriptCore), Python `3.14.10`, Bazel `8.4.2`, GCC `16.2.1`.
 - **Target Sheet:** [`rattle_opt/TARGET_SHEET.md`](TARGET_SHEET.md).
-- **Jev proof match check:** Ran `python3 /home/offlineartisan/rattle/docs/dsp/tools/jev_proof_match.py match src/link/modem/dsp.ts --source "battledrones, TypeScript, ES2022/V8/JSC"` (returned parser error on `load_f64x4` in `dsp_core/src/lib.rt`); inspected `@rattle_dsp_proofs//dsp_core` directly and reused `add64`, `sub64`, `neg64`, `cmul64`, `dft2_64`, `dit_butterfly_q_*`, `cmul_q_*`, `magsq_q`, `cmul_norm_multiplicative_q`, `Canon`, `lane_f64`, `clane_f64`.
+- **Jev proof match check:** Ran `python3 $RATTLE_DSP/docs/dsp/tools/jev_proof_match.py match src/link/modem/dsp.ts --source "battledrones, TypeScript, ES2022/V8/JSC"` (returned parser error on `load_f64x4` in `dsp_core/src/lib.rt`); inspected `@rattle_dsp_proofs//dsp_core` directly and reused `add64`, `sub64`, `neg64`, `cmul64`, `dft2_64`, `dit_butterfly_q_*`, `cmul_q_*`, `magsq_q`, `cmul_norm_multiplicative_q`, `Canon`, `lane_f64`, `clane_f64`.
 - **Frozen golden oracle (unmodified `upstream/main`, sizes `2, 4, 8, 16, 32, 64, 256, 1024, 2048, 4096`, fwd & inv):**
   - Node `v26.15.1` (V8) combined SHA-256: `f241c5364b01c6da07943b8a3bf554b65cbc5cafa10c300c577bae74c3f169f6`
     - Max abs error vs independent direct `O(N^2)` DFT: `4.809e-12` (`max_rel = 2.352e-15` at `N = 4096` fwd).
