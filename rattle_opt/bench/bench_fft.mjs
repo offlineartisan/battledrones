@@ -267,6 +267,97 @@ async function runBench(dspPath, label, rounds = 25) {
   }
 }
 
+async function runInterleaved(basePath, optPath, rounds = 25) {
+  const BaseFFT = await loadFFT(basePath);
+  const OptFFT = await loadFFT(optPath);
+  const cases = [
+    { name: "FFT(1024) fwd run", n: 1024, inv: false, parts: 1, inner: 400 },
+    { name: "FFT(1024) inv run", n: 1024, inv: true, parts: 1, inner: 400 },
+    { name: "FFT(2048) fwd run", n: 2048, inv: false, parts: 1, inner: 200 },
+    { name: "FFT(2048) inv run", n: 2048, inv: true, parts: 1, inner: 200 },
+    { name: "FFT(4096) fwd run", n: 4096, inv: false, parts: 1, inner: 100 },
+    { name: "FFT(4096) fwd 2-part", n: 4096, inv: false, parts: 2, inner: 100 },
+    { name: "FFT(4096) inv 2-part", n: 4096, inv: true, parts: 2, inner: 100 },
+    { name: "FFT(8192) fwd 4-part", n: 8192, inv: false, parts: 4, inner: 50 },
+  ];
+  console.log(`INTERLEAVED_BENCH engine="${engineName()}" rounds=${rounds}`);
+  console.log("case | base_med_us | base_iqr | base_min | base_max | opt_med_us | opt_iqr | opt_min | opt_max | speedup");
+  for (const c of cases) {
+    const bf = new BaseFFT(c.n);
+    const of = new OptFFT(c.n);
+    const sig = makeSignal(c.n, 42);
+    const reB = new Float64Array(c.n);
+    const imB = new Float64Array(c.n);
+    const reO = new Float64Array(c.n);
+    const imO = new Float64Array(c.n);
+    const P = bf.passes;
+    const slices = [];
+    for (let p = 0; p < c.parts; p++) {
+      slices.push([Math.round((p * P) / c.parts), Math.round(((p + 1) * P) / c.parts)]);
+    }
+    // Keep BaseFFT and OptFFT call sites monomorphic so neither V8 nor JSC deopts on polymorphic dispatch.
+    const execBase = (inner) => {
+      if (c.parts === 1) {
+        for (let k = 0; k < inner; k++) {
+          reB.set(sig.re);
+          imB.set(sig.im);
+          bf.run(reB, imB, c.inv);
+        }
+      } else {
+        for (let k = 0; k < inner; k++) {
+          reB.set(sig.re);
+          imB.set(sig.im);
+          for (let p = 0; p < slices.length; p++) {
+            bf.runPasses(reB, imB, c.inv, slices[p][0], slices[p][1]);
+          }
+        }
+      }
+      return reB[0] + imB[c.n >> 1];
+    };
+    const execOpt = (inner) => {
+      if (c.parts === 1) {
+        for (let k = 0; k < inner; k++) {
+          reO.set(sig.re);
+          imO.set(sig.im);
+          of.run(reO, imO, c.inv);
+        }
+      } else {
+        for (let k = 0; k < inner; k++) {
+          reO.set(sig.re);
+          imO.set(sig.im);
+          for (let p = 0; p < slices.length; p++) {
+            of.runPasses(reO, imO, c.inv, slices[p][0], slices[p][1]);
+          }
+        }
+      }
+      return reO[0] + imO[c.n >> 1];
+    };
+    let sink = 0;
+    for (let w = 0; w < 8; w++) {
+      sink += execBase(c.inner);
+      sink += execOpt(c.inner);
+    }
+    const baseTimes = [];
+    const optTimes = [];
+    for (let r = 0; r < rounds; r++) {
+      const t0 = performance.now();
+      sink += execBase(c.inner);
+      baseTimes.push(((performance.now() - t0) * 1000) / c.inner);
+      const t1 = performance.now();
+      sink += execOpt(c.inner);
+      optTimes.push(((performance.now() - t1) * 1000) / c.inner);
+    }
+    const sb = stats(baseTimes);
+    const so = stats(optTimes);
+    const sp = sb.median / so.median;
+    console.log(
+      `${c.name.padEnd(22)} | ${sb.median.toFixed(2).padStart(11)} | ${sb.iqr.toFixed(2).padStart(8)} | ${sb.min.toFixed(2).padStart(8)} | ${sb.max.toFixed(2).padStart(8)} | ` +
+      `${so.median.toFixed(2).padStart(10)} | ${so.iqr.toFixed(2).padStart(7)} | ${so.min.toFixed(2).padStart(7)} | ${so.max.toFixed(2).padStart(7)} | ${sp.toFixed(2)}x`
+    );
+    if (!Number.isFinite(sink)) throw new Error("non-finite sink");
+  }
+}
+
 const args = process.argv.slice(2);
 const mode = args[0] || "--oracle";
 if (mode === "--oracle") {
@@ -275,7 +366,9 @@ if (mode === "--oracle") {
   await runCompare(args[1], args[2]);
 } else if (mode === "--bench") {
   await runBench(args[1] || "src/link/modem/dsp.ts", args[2] || "default", Number(args[3] || "25"));
+} else if (mode === "--interleaved") {
+  await runInterleaved(args[1], args[2], Number(args[3] || "25"));
 } else {
-  console.error("Usage: bench_fft.mjs --oracle [dsp.ts] | --compare <base> <opt> | --bench <dsp.ts> [label] [rounds]");
+  console.error("Usage: bench_fft.mjs --oracle [dsp.ts] | --compare <base> <opt> | --bench <dsp.ts> [label] [rounds] | --interleaved <base> <opt> [rounds]");
   process.exit(2);
 }
