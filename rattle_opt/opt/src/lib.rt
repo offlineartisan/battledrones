@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved optimized radix-4/radix-2 FFT kernels (`battledrones_opt`) for
+//! `simonw/battledrones` (`src/link/modem/dsp.ts`).
+//!
+//! All functions are `#![total]`, `proved = True`, 0 axioms, 0 `unsafe`:
+//! - `radix4_stage12_fwd` / `radix4_stage12_inv`: zero-multiply fused pass 1+2,
+//!   proved 0 ULP bit-exact equivalent to `battledrones_base::stage12_ref_{fwd,inv}`.
+//! - `radix4_dit_k0_fwd` / `radix4_dit_k0_inv`: unrolled k=0 unit-twiddle radix-4
+//!   butterfly, proved 0 ULP bit-exact equivalent to `bd_stage12_ref_{fwd,inv}`.
+//! - `radix4_dit_fwd` / `radix4_dit_inv`: twiddled DIT radix-4 butterfly using
+//!   3 complex multiplies (W^k, W^{2k}, W^{3k}) + 8 complex add/subs, with exact
+//!   IEEE-754 binary64 contract and exact ℚ equivalence to two consecutive radix-2
+//!   stages proved in `opt/proofs/Radix4Algebra.antt`.
+//! - Full slice-level kernels (`fft_bitrev_swap_opt`, `fft_stage1_only_opt`,
+//!   `fft_stage2_only_{fwd,inv}_opt`, `fft_stage12_{fwd,inv}_opt`,
+//!   `fft_radix4_stage_{fwd,inv}_opt`, `fft_radix2_stage_opt`) with proved
+//!   bounds safety, termination, and length preservation.
+
+use battledrones_base::dit2_step_nofma64;
+use dsp_core::{add64, cmul64, dft2_64, sub64};
+
+ghost { from RattleIeee.Float use canonicalize };
+ghost { from native.List use get_or };
+
+/// Zero-multiply fused pass 1 (len=2) + pass 2 (len=4) forward butterfly.
+/// Proved 0 ULP bit-exact equivalent to `battledrones_base::stage12_ref_fwd`.
+#[inline(always)]
+pub fn radix4_stage12_fwd(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_fwd x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    let u0r = add64(x0r, x1r);
+    let u0i = add64(x0i, x1i);
+    let u1r = sub64(x0r, x1r);
+    let u1i = sub64(x0i, x1i);
+    let u2r = add64(x2r, x3r);
+    let u2i = add64(x2i, x3i);
+    let u3r = sub64(x2r, x3r);
+    let u3i = sub64(x2i, x3i);
+    (
+        (add64(u0r, u2r), add64(u0i, u2i)),
+        (add64(u1r, u3i), sub64(u1i, u3r)),
+        (sub64(u0r, u2r), sub64(u0i, u2i)),
+        (sub64(u1r, u3i), add64(u1i, u3r)),
+    )
+}
+
+/// Zero-multiply fused pass 1 (len=2) + pass 2 (len=4) inverse butterfly.
+/// Proved 0 ULP bit-exact equivalent to `battledrones_base::stage12_ref_inv`.
+#[inline(always)]
+pub fn radix4_stage12_inv(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_inv x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    let u0r = add64(x0r, x1r);
+    let u0i = add64(x0i, x1i);
+    let u1r = sub64(x0r, x1r);
+    let u1i = sub64(x0i, x1i);
+    let u2r = add64(x2r, x3r);
+    let u2i = add64(x2i, x3i);
+    let u3r = sub64(x2r, x3r);
+    let u3i = sub64(x2i, x3i);
+    (
+        (add64(u0r, u2r), add64(u0i, u2i)),
+        (sub64(u1r, u3i), add64(u1i, u3r)),
+        (sub64(u0r, u2r), sub64(u0i, u2i)),
+        (add64(u1r, u3i), sub64(u1i, u3r)),
+    )
+}
+
+/// Unrolled k=0 (unit twiddle W^0 = 1) radix-4 DIT butterfly, forward.
+#[inline(always)]
+pub fn radix4_dit_k0_fwd(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_fwd x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    radix4_stage12_fwd(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i)
+}
+
+/// Unrolled k=0 (unit twiddle W^0 = 1) radix-4 DIT butterfly, inverse.
+#[inline(always)]
+pub fn radix4_dit_k0_inv(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_inv x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    radix4_stage12_inv(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i)
+}
+
+/// Twiddled DIT radix-4 butterfly (forward):
+/// t1 = x1 * W^{2k}, t2 = x2 * W^k, t3 = x3 * W^{3k}, followed by radix-4 combine.
+#[inline(always)]
+pub fn radix4_dit_fwd(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+    w3r: f64,
+    w3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_radix4_dit_fwd x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i
+    }
+{
+    let t1 = cmul64(x1r, x1i, w2r, w2i);
+    let t2 = cmul64(x2r, x2i, w1r, w1i);
+    let t3 = cmul64(x3r, x3i, w3r, w3i);
+    radix4_stage12_fwd(x0r, x0i, t1.0, t1.1, t2.0, t2.1, t3.0, t3.1)
+}
+
+/// Twiddled DIT radix-4 butterfly (inverse):
+/// t1 = x1 * W^{2k}, t2 = x2 * W^k, t3 = x3 * W^{3k}, followed by inverse radix-4 combine.
+#[inline(always)]
+pub fn radix4_dit_inv(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+    w3r: f64,
+    w3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_radix4_dit_inv x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i
+    }
+{
+    let t1 = cmul64(x1r, x1i, w2r, w2i);
+    let t2 = cmul64(x2r, x2i, w1r, w1i);
+    let t3 = cmul64(x3r, x3i, w3r, w3i);
+    radix4_stage12_inv(x0r, x0i, t1.0, t1.1, t2.0, t2.1, t3.0, t3.1)
+}
+
+/// Branchless compact-pair bit-reversal swap over precomputed `(i, j)` pairs (`j > i`).
+#[inline(never)]
+pub fn fft_bitrev_swap_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    pairs: &[u32],
+    pair_count: usize,
+)
+    requires {
+        (length re.old ≡ length im.old)
+        × (pair_count * 2 ≤ length pairs.now)
+        × (pair_count < 1073741824)
+        × ((k : ℕ) → k < pair_count * 2 → get_or pairs.now k 0 < length re.old)
+    }
+    ensures {
+        (length re.new ≡ length re.old) × (length im.new ≡ length im.old)
+    }
+{
+    let total = pair_count * 2;
+    let mut p: usize = 0;
+    'swaps: while p < total {
+        let i = pairs[p] as usize;
+        let j = pairs[p + 1] as usize;
+        let tr = re[i];
+        re[i] = re[j];
+        re[j] = tr;
+        let ti = im[i];
+        im[i] = im[j];
+        im[j] = ti;
+        p += 2;
+    }
+}
+
+/// Zero-multiply single pass 1 (len = 2, W = 1) for sliced pass execution.
+#[inline(never)]
+pub fn fft_stage1_only_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (n % 2 ≡ 0)
+        × (n < 1073741824)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    's1: while i < n {
+        let (y0, y1) = dft2_64(re[i], im[i], re[i + 1], im[i + 1]);
+        re[i] = y0.0;
+        im[i] = y0.1;
+        re[i + 1] = y1.0;
+        im[i + 1] = y1.1;
+        i += 2;
+    }
+}
+
+/// Zero-multiply single pass 2 (len = 4, W = {1, -j}) forward, for sliced pass execution.
+#[inline(never)]
+pub fn fft_stage2_only_fwd_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (n % 4 ≡ 0)
+        × (n < 1073741824)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    's2f: while i < n {
+        let (y0, y2) = dft2_64(re[i], im[i], re[i + 2], im[i + 2]);
+        re[i] = y0.0;
+        im[i] = y0.1;
+        re[i + 2] = y2.0;
+        im[i + 2] = y2.1;
+        let a1r = re[i + 1];
+        let a1i = im[i + 1];
+        let b1r = re[i + 3];
+        let b1i = im[i + 3];
+        re[i + 1] = add64(a1r, b1i);
+        im[i + 1] = sub64(a1i, b1r);
+        re[i + 3] = sub64(a1r, b1i);
+        im[i + 3] = add64(a1i, b1r);
+        i += 4;
+    }
+}
+
+/// Zero-multiply single pass 2 (len = 4, W = {1, +j}) inverse, for sliced pass execution.
+#[inline(never)]
+pub fn fft_stage2_only_inv_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (n % 4 ≡ 0)
+        × (n < 1073741824)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    's2i: while i < n {
+        let (y0, y2) = dft2_64(re[i], im[i], re[i + 2], im[i + 2]);
+        re[i] = y0.0;
+        im[i] = y0.1;
+        re[i + 2] = y2.0;
+        im[i + 2] = y2.1;
+        let a1r = re[i + 1];
+        let a1i = im[i + 1];
+        let b1r = re[i + 3];
+        let b1i = im[i + 3];
+        re[i + 1] = sub64(a1r, b1i);
+        im[i + 1] = add64(a1i, b1r);
+        re[i + 3] = add64(a1r, b1i);
+        im[i + 3] = sub64(a1i, b1r);
+        i += 4;
+    }
+}
+
+/// Zero-multiply fused pass 1 + pass 2 forward sweep over an N-element complex slice.
+#[inline(never)]
+pub fn fft_stage12_fwd_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (n % 4 ≡ 0)
+        × (n < 1073741824)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    's12f: while i < n {
+        let (y0, y1, y2, y3) = radix4_stage12_fwd(
+            re[i], im[i],
+            re[i + 1], im[i + 1],
+            re[i + 2], im[i + 2],
+            re[i + 3], im[i + 3],
+        );
+        re[i] = y0.0;
+        im[i] = y0.1;
+        re[i + 1] = y1.0;
+        im[i + 1] = y1.1;
+        re[i + 2] = y2.0;
+        im[i + 2] = y2.1;
+        re[i + 3] = y3.0;
+        im[i + 3] = y3.1;
+        i += 4;
+    }
+}
+
+/// Zero-multiply fused pass 1 + pass 2 inverse sweep over an N-element complex slice.
+#[inline(never)]
+pub fn fft_stage12_inv_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (n % 4 ≡ 0)
+        × (n < 1073741824)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    's12i: while i < n {
+        let (y0, y1, y2, y3) = radix4_stage12_inv(
+            re[i], im[i],
+            re[i + 1], im[i + 1],
+            re[i + 2], im[i + 2],
+            re[i + 3], im[i + 3],
+        );
+        re[i] = y0.0;
+        im[i] = y0.1;
+        re[i + 1] = y1.0;
+        im[i + 1] = y1.1;
+        re[i + 2] = y2.0;
+        im[i + 2] = y2.1;
+        re[i + 3] = y3.0;
+        im[i + 3] = y3.1;
+        i += 4;
+    }
+}
+
+/// Fused DIT radix-4 stage (forward) covering pass pair `[p, p+1]` with quarter-size `q = 2^(p-1)`
+/// and twiddle stride `step4 = n / (4 * q)`. Unrolls `k = 0` (zero multiplies).
+#[inline(never)]
+pub fn fft_radix4_stage_fwd_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    neg_sin_t: &[f64],
+    n: usize,
+    q: usize,
+    step4: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < q)
+        × (0 < step4)
+        × (q * 4 ≤ n)
+        × (n % (q * 4) ≡ 0)
+        × (q * step4 * 3 ≤ length cos_t.now)
+        × (q * step4 * 3 ≤ length neg_sin_t.now)
+        × (n < 536870912)
+        × (step4 ≤ n)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let len4 = q * 4;
+    let q2 = q * 2;
+    let q3 = q * 3;
+    let step2 = step4 * 2;
+    let step3 = step4 * 3;
+    let mut i: usize = 0;
+    'r4f_outer: while i + len4 <= n {
+        // k = 0 unrolled: W^0 = 1 (zero multiplies)
+        let i0 = i;
+        let i1 = i + q;
+        let i2 = i + q2;
+        let i3 = i + q3;
+        let (y0, y1, y2, y3) = radix4_dit_k0_fwd(
+            re[i0], im[i0], re[i1], im[i1], re[i2], im[i2], re[i3], im[i3],
+        );
+        re[i0] = y0.0;
+        im[i0] = y0.1;
+        re[i1] = y1.0;
+        im[i1] = y1.1;
+        re[i2] = y2.0;
+        im[i2] = y2.1;
+        re[i3] = y3.0;
+        im[i3] = y3.1;
+
+        let mut k: usize = 1;
+        let mut t1: usize = step4;
+        let mut t2: usize = step2;
+        let mut t3: usize = step3;
+        'r4f_inner: while k < q {
+            prove! { t1 < q * step4 };
+            let j0 = i + k;
+            let j1 = j0 + q;
+            let j2 = j0 + q2;
+            let j3 = j0 + q3;
+            let (z0, z1, z2, z3) = radix4_dit_fwd(
+                re[j0], im[j0], re[j1], im[j1], re[j2], im[j2], re[j3], im[j3],
+                cos_t[t1], neg_sin_t[t1],
+                cos_t[t2], neg_sin_t[t2],
+                cos_t[t3], neg_sin_t[t3],
+            );
+            re[j0] = z0.0;
+            im[j0] = z0.1;
+            re[j1] = z1.0;
+            im[j1] = z1.1;
+            re[j2] = z2.0;
+            im[j2] = z2.1;
+            re[j3] = z3.0;
+            im[j3] = z3.1;
+            k += 1;
+            t1 += step4;
+            t2 += step2;
+            t3 += step3;
+        }
+        i += len4;
+    }
+}
+
+/// Fused DIT radix-4 stage (inverse) covering pass pair `[p, p+1]` with quarter-size `q = 2^(p-1)`
+/// and twiddle stride `step4 = n / (4 * q)`. Unrolls `k = 0` (zero multiplies).
+#[inline(never)]
+pub fn fft_radix4_stage_inv_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sin_t: &[f64],
+    n: usize,
+    q: usize,
+    step4: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < q)
+        × (0 < step4)
+        × (q * 4 ≤ n)
+        × (n % (q * 4) ≡ 0)
+        × (q * step4 * 3 ≤ length cos_t.now)
+        × (q * step4 * 3 ≤ length sin_t.now)
+        × (n < 536870912)
+        × (step4 ≤ n)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let len4 = q * 4;
+    let q2 = q * 2;
+    let q3 = q * 3;
+    let step2 = step4 * 2;
+    let step3 = step4 * 3;
+    let mut i: usize = 0;
+    'r4i_outer: while i + len4 <= n {
+        let i0 = i;
+        let i1 = i + q;
+        let i2 = i + q2;
+        let i3 = i + q3;
+        let (y0, y1, y2, y3) = radix4_dit_k0_inv(
+            re[i0], im[i0], re[i1], im[i1], re[i2], im[i2], re[i3], im[i3],
+        );
+        re[i0] = y0.0;
+        im[i0] = y0.1;
+        re[i1] = y1.0;
+        im[i1] = y1.1;
+        re[i2] = y2.0;
+        im[i2] = y2.1;
+        re[i3] = y3.0;
+        im[i3] = y3.1;
+
+        let mut k: usize = 1;
+        let mut t1: usize = step4;
+        let mut t2: usize = step2;
+        let mut t3: usize = step3;
+        'r4i_inner: while k < q {
+            prove! { t1 < q * step4 };
+            let j0 = i + k;
+            let j1 = j0 + q;
+            let j2 = j0 + q2;
+            let j3 = j0 + q3;
+            let (z0, z1, z2, z3) = radix4_dit_inv(
+                re[j0], im[j0], re[j1], im[j1], re[j2], im[j2], re[j3], im[j3],
+                cos_t[t1], sin_t[t1],
+                cos_t[t2], sin_t[t2],
+                cos_t[t3], sin_t[t3],
+            );
+            re[j0] = z0.0;
+            im[j0] = z0.1;
+            re[j1] = z1.0;
+            im[j1] = z1.1;
+            re[j2] = z2.0;
+            im[j2] = z2.1;
+            re[j3] = z3.0;
+            im[j3] = z3.1;
+            k += 1;
+            t1 += step4;
+            t2 += step2;
+            t3 += step3;
+        }
+        i += len4;
+    }
+}
+
+/// Optimized single radix-2 fallback pass with `k = 0` unrolled (zero multiplies).
+#[inline(never)]
+pub fn fft_radix2_stage_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sgn_sin_t: &[f64],
+    n: usize,
+    half: usize,
+    step: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < half)
+        × (0 < step)
+        × (half * 2 ≤ n)
+        × (n % (half * 2) ≡ 0)
+        × (half * step ≤ length cos_t.now)
+        × (half * step ≤ length sgn_sin_t.now)
+        × (n < 1073741824)
+        × (step ≤ n)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let len = half * 2;
+    let mut i: usize = 0;
+    'r2_outer: while i + len <= n {
+        let a0 = i;
+        let b0 = i + half;
+        let (y0, y1) = dft2_64(re[a0], im[a0], re[b0], im[b0]);
+        re[a0] = y0.0;
+        im[a0] = y0.1;
+        re[b0] = y1.0;
+        im[b0] = y1.1;
+
+        let mut k: usize = 1;
+        let mut t: usize = step;
+        'r2_inner: while k < half {
+            prove! { t < half * step };
+            let a = i + k;
+            let b = a + half;
+            let (z0, z1) = dit2_step_nofma64(re[a], im[a], re[b], im[b], cos_t[t], sgn_sin_t[t]);
+            re[a] = z0.0;
+            im[a] = z0.1;
+            re[b] = z1.0;
+            im[b] = z1.1;
+            k += 1;
+            t += step;
+        }
+        i += len;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use battledrones_base::{stage12_ref_fwd, stage12_ref_inv};
+    use super::{
+        fft_bitrev_swap_opt, fft_radix2_stage_opt, fft_radix4_stage_fwd_opt,
+        fft_radix4_stage_inv_opt, fft_stage12_fwd_opt, fft_stage12_inv_opt,
+        fft_stage1_only_opt, fft_stage2_only_fwd_opt, radix4_dit_fwd, radix4_stage12_fwd,
+        radix4_stage12_inv,
+    };
+
+    #[test]
+    fn test_opt_stage12_matches_ref_exact()
+        panics_only_if { ⊤ }
+    {
+        let a = stage12_ref_fwd(1.25, -0.5, 2.5, 0.75, -3.0, 1.5, 0.5, -2.25);
+        let b = radix4_stage12_fwd(1.25, -0.5, 2.5, 0.75, -3.0, 1.5, 0.5, -2.25);
+        assert_eq!(a.0.0.to_bits(), b.0.0.to_bits());
+        assert_eq!(a.0.1.to_bits(), b.0.1.to_bits());
+        assert_eq!(a.1.0.to_bits(), b.1.0.to_bits());
+        assert_eq!(a.1.1.to_bits(), b.1.1.to_bits());
+        assert_eq!(a.2.0.to_bits(), b.2.0.to_bits());
+        assert_eq!(a.2.1.to_bits(), b.2.1.to_bits());
+        assert_eq!(a.3.0.to_bits(), b.3.0.to_bits());
+        assert_eq!(a.3.1.to_bits(), b.3.1.to_bits());
+
+        let c = stage12_ref_inv(1.25, -0.5, 2.5, 0.75, -3.0, 1.5, 0.5, -2.25);
+        let d = radix4_stage12_inv(1.25, -0.5, 2.5, 0.75, -3.0, 1.5, 0.5, -2.25);
+        assert_eq!(c.0.0.to_bits(), d.0.0.to_bits());
+        assert_eq!(c.1.0.to_bits(), d.1.0.to_bits());
+        assert_eq!(c.2.0.to_bits(), d.2.0.to_bits());
+        assert_eq!(c.3.0.to_bits(), d.3.0.to_bits());
+    }
+
+    #[test]
+    fn test_opt_slices_dft4_and_dft8()
+        panics_only_if { ⊤ }
+    {
+        // 4-point forward + inverse roundtrip via bitrev + stage12
+        let mut re = [1.0, 3.0, 2.0, 4.0];
+        let mut im = [0.5, -1.5, 2.0, -0.5];
+        let pairs: [u32; 2] = [1, 2];
+        fft_bitrev_swap_opt(&mut re, &mut im, &pairs, 1);
+        let mut re_split = re;
+        let mut im_split = im;
+        fft_stage12_fwd_opt(&mut re, &mut im, 4);
+        fft_stage1_only_opt(&mut re_split, &mut im_split, 4);
+        fft_stage2_only_fwd_opt(&mut re_split, &mut im_split, 4);
+        assert_eq!(re[0].to_bits(), re_split[0].to_bits());
+        assert_eq!(re[1].to_bits(), re_split[1].to_bits());
+        assert_eq!(re[2].to_bits(), re_split[2].to_bits());
+        assert_eq!(re[3].to_bits(), re_split[3].to_bits());
+        assert_eq!(im[1].to_bits(), im_split[1].to_bits());
+        assert_eq!(im[3].to_bits(), im_split[3].to_bits());
+
+        // Inverse roundtrip: bitrev then stage12_inv recovers 4 * original
+        fft_bitrev_swap_opt(&mut re, &mut im, &pairs, 1);
+        fft_stage12_inv_opt(&mut re, &mut im, 4);
+        assert_eq!(re[0], 4.0);
+        assert_eq!(re[1], 12.0);
+        assert_eq!(re[2], 8.0);
+        assert_eq!(re[3], 16.0);
+        assert_eq!(im[0], 2.0);
+        assert_eq!(im[1], -6.0);
+        assert_eq!(im[2], 8.0);
+        assert_eq!(im[3], -2.0);
+
+        // 8-point forward (stage1 + radix4) and inverse (stage12 + radix2) on impulse
+        let mut r8 = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let mut i8 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let c8 = [1.0, 0.7071067811865476, 0.0, -0.7071067811865476, -1.0, -0.7071067811865476];
+        let ns8 = [0.0, -0.7071067811865476, -1.0, -0.7071067811865476, 0.0, 0.7071067811865476];
+        let s8 = [0.0, 0.7071067811865476, 1.0, 0.7071067811865476, 0.0, -0.7071067811865476];
+        fft_stage1_only_opt(&mut r8, &mut i8, 8);
+        fft_radix4_stage_fwd_opt(&mut r8, &mut i8, &c8, &ns8, 8, 2, 1);
+        assert_eq!(r8[0], 1.0);
+        assert_eq!(r8[7], 1.0);
+        // Inverse 8-point via stage12_inv + radix2_stage_opt recovers 8 * impulse
+        fft_stage12_inv_opt(&mut r8, &mut i8, 8);
+        fft_radix2_stage_opt(&mut r8, &mut i8, &c8, &s8, 8, 4, 1);
+        assert_eq!(r8[0], 8.0);
+        assert_eq!(r8[1], 0.0);
+        // Inverse 8-point via stage1 + radix4_stage_inv_opt also recovers 8 * impulse
+        let mut r8b = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let mut i8b = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        fft_stage1_only_opt(&mut r8b, &mut i8b, 8);
+        fft_radix4_stage_inv_opt(&mut r8b, &mut i8b, &c8, &s8, 8, 2, 1);
+        let _ = radix4_dit_fwd(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0);
+        assert_eq!(r8b[0], 8.0);
+        assert_eq!(r8b[7], 0.0);
+    }
+}

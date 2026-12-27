@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Reference non-FMA IEEE-754 binary64 FFT kernels (`battledrones_base`)
+//! modeling `simonw/battledrones` (`src/link/modem/dsp.ts`).
+//!
+//! All functions are `#![total]`, `proved = True`, 0 axioms, 0 `unsafe`,
+//! reusing `@rattle_dsp_proofs//dsp_core` primitives (`add64`, `sub64`, `mul64`,
+//! `neg64`, `cmul64`, `dft2_64`).
+
+use dsp_core::{add64, cmul64, dft2_64, neg64, sub64};
+
+ghost { from RattleIeee.Float use canonicalize };
+
+/// Reference non-FMA binary64 radix-2 DIT butterfly:
+///   t = x1 * w;  y0 = x0 + t;  y1 = x0 - t.
+#[inline(always)]
+pub fn dit2_step_nofma64(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    wr: f64,
+    wi: f64,
+) -> ((f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1), (canonicalize result.1.0, canonicalize result.1.1))
+        ≡ specs.bd_dit2_nofma64 x0r x0i x1r x1i wr wi
+    }
+{
+    let t = cmul64(x1r, x1i, wr, wi);
+    dft2_64(x0r, x0i, t.0, t.1)
+}
+
+/// Exact sequential pass 1 (len=2, W=1) followed by pass 2 (len=4, W={1, -j}) forward.
+#[inline(always)]
+pub fn stage12_ref_fwd(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_fwd x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    // Pass 1: len = 2 butterflies
+    let (u0, u1) = dft2_64(x0r, x0i, x1r, x1i);
+    let (u2, u3) = dft2_64(x2r, x2i, x3r, x3i);
+    // Pass 2: len = 4 butterflies (k=0 with W=1, k=1 with W=-j)
+    let (y0, y2) = dft2_64(u0.0, u0.1, u2.0, u2.1);
+    let y1 = (add64(u1.0, u3.1), sub64(u1.1, u3.0));
+    let y3 = (sub64(u1.0, u3.1), add64(u1.1, u3.0));
+    (y0, y1, y2, y3)
+}
+
+/// Exact sequential pass 1 (len=2, W=1) followed by pass 2 (len=4, W={1, +j}) inverse.
+#[inline(always)]
+pub fn stage12_ref_inv(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_stage12_ref_inv x0r x0i x1r x1i x2r x2i x3r x3i
+    }
+{
+    // Pass 1: len = 2 butterflies
+    let (u0, u1) = dft2_64(x0r, x0i, x1r, x1i);
+    let (u2, u3) = dft2_64(x2r, x2i, x3r, x3i);
+    // Pass 2: len = 4 butterflies (k=0 with W=1, k=1 with W=+j)
+    let (y0, y2) = dft2_64(u0.0, u0.1, u2.0, u2.1);
+    let y1 = (sub64(u1.0, u3.1), add64(u1.1, u3.0));
+    let y3 = (add64(u1.0, u3.1), sub64(u1.1, u3.0));
+    (y0, y1, y2, y3)
+}
+
+/// Reference two-stage radix-2 DIT composition (forward):
+/// pass p uses w2 = W^{2k}, pass p+1 uses w1 = W^k and (-j)*w1 = (w1i, -w1r).
+#[inline(always)]
+pub fn two_stage_radix2_fwd(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_two_stage_radix2_fwd x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i
+    }
+{
+    let (a0, a1) = dit2_step_nofma64(x0r, x0i, x1r, x1i, w2r, w2i);
+    let (a2, a3) = dit2_step_nofma64(x2r, x2i, x3r, x3i, w2r, w2i);
+    let (y0, y2) = dit2_step_nofma64(a0.0, a0.1, a2.0, a2.1, w1r, w1i);
+    let (y1, y3) = dit2_step_nofma64(a1.0, a1.1, a3.0, a3.1, w1i, neg64(w1r));
+    (y0, y1, y2, y3)
+}
+
+/// Reference two-stage radix-2 DIT composition (inverse):
+/// pass p uses w2 = W^{2k}, pass p+1 uses w1 = W^k and (+j)*w1 = (-w1i, w1r).
+#[inline(always)]
+pub fn two_stage_radix2_inv(
+    x0r: f64,
+    x0i: f64,
+    x1r: f64,
+    x1i: f64,
+    x2r: f64,
+    x2i: f64,
+    x3r: f64,
+    x3i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ( (canonicalize result.0.0, canonicalize result.0.1)
+        , (canonicalize result.1.0, canonicalize result.1.1)
+        , (canonicalize result.2.0, canonicalize result.2.1)
+        , (canonicalize result.3.0, canonicalize result.3.1) )
+        ≡ specs.bd_two_stage_radix2_inv x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i
+    }
+{
+    let (a0, a1) = dit2_step_nofma64(x0r, x0i, x1r, x1i, w2r, w2i);
+    let (a2, a3) = dit2_step_nofma64(x2r, x2i, x3r, x3i, w2r, w2i);
+    let (y0, y2) = dit2_step_nofma64(a0.0, a0.1, a2.0, a2.1, w1r, w1i);
+    let (y1, y3) = dit2_step_nofma64(a1.0, a1.1, a3.0, a3.1, neg64(w1i), w1r);
+    (y0, y1, y2, y3)
+}
+
+/// Reference slice-level bit-reversal permutation (`if rev[i] > i { swap }`).
+#[inline(never)]
+pub fn fft_bitrev_base(re: &mut [f64], im: &mut [f64], rev: &[u32], n: usize)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (length rev.now ≡ n)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let mut i: usize = 0;
+    'bitrev: while i < n {
+        let j = rev[i] as usize;
+        if j > i && j < n {
+            let tr = re[i];
+            re[i] = re[j];
+            re[j] = tr;
+            let ti = im[i];
+            im[i] = im[j];
+            im[j] = ti;
+        }
+        i += 1;
+    }
+}
+
+/// Reference slice-level radix-2 butterfly stage (`len = 2 * half`, twiddle stride `step`).
+/// `sgn_sin_t` holds `+sin` (inverse) or `-sin` (forward).
+#[inline(never)]
+pub fn fft_radix2_stage_base(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sgn_sin_t: &[f64],
+    n: usize,
+    half: usize,
+    step: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < half)
+        × (0 < step)
+        × (half * 2 ≤ n)
+        × (n % (half * 2) ≡ 0)
+        × (half * step ≤ length cos_t.now)
+        × (half * step ≤ length sgn_sin_t.now)
+        × (n < 1073741824)
+        × (step ≤ n)
+    }
+    ensures {
+        (length re.new ≡ n) × (length im.new ≡ n)
+    }
+{
+    let len = half * 2;
+    let mut i: usize = 0;
+    'outer: while i + len <= n {
+        let mut k: usize = 0;
+        let mut t: usize = 0;
+        'inner: while k < half {
+            prove! { t < half * step };
+            let wr = cos_t[t];
+            let wi = sgn_sin_t[t];
+            let a = i + k;
+            let b = a + half;
+            let (y0, y1) = dit2_step_nofma64(re[a], im[a], re[b], im[b], wr, wi);
+            re[a] = y0.0;
+            im[a] = y0.1;
+            re[b] = y1.0;
+            im[b] = y1.1;
+            k += 1;
+            t += step;
+        }
+        i += len;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dit2_step_nofma64, fft_bitrev_base, fft_radix2_stage_base, stage12_ref_fwd, stage12_ref_inv};
+
+    #[test]
+    fn test_base_stage12_impulse()
+        panics_only_if { ⊤ }
+    {
+        let (y0, y1, y2, y3) = stage12_ref_fwd(1.0, 0.0, 2.0, 0.0, 3.0, 0.0, 4.0, 0.0);
+        // After bit-rev [x0, x2, x1, x3] = [1, 2, 3, 4]:
+        // y0 = (1+2)+(3+4) = 10; y1 = (1-2) - j(3-4) = -1 + j; y2 = -4; y3 = -1 - j
+        assert_eq!(y0.0, 10.0);
+        assert_eq!(y0.1, 0.0);
+        assert_eq!(y1.0, -1.0);
+        assert_eq!(y1.1, 1.0);
+        assert_eq!(y2.0, -4.0);
+        assert_eq!(y2.1, 0.0);
+        assert_eq!(y3.0, -1.0);
+        assert_eq!(y3.1, -1.0);
+        let (z0, z1, z2, z3) = stage12_ref_inv(y0.0, y0.1, y2.0, y2.1, y1.0, y1.1, y3.0, y3.1);
+        assert_eq!(z0.0, 4.0);
+        assert_eq!(z1.0, 12.0);
+        assert_eq!(z2.0, 8.0);
+        assert_eq!(z3.0, 16.0);
+    }
+
+    #[test]
+    fn test_base_radix2_stage_dft4()
+        panics_only_if { ⊤ }
+    {
+        // DFT of [1, 3, 2, 4] (pre-bit-rev: [1, 2, 3, 4])
+        let mut re = [1.0, 3.0, 2.0, 4.0];
+        let mut im = [0.0, 0.0, 0.0, 0.0];
+        let rev: [u32; 4] = [0, 2, 1, 3];
+        fft_bitrev_base(&mut re, &mut im, &rev, 4);
+        assert_eq!(re[1], 2.0);
+        assert_eq!(re[2], 3.0);
+        let cos_t = [1.0, 0.0];
+        let neg_sin_t = [0.0, -1.0];
+        fft_radix2_stage_base(&mut re, &mut im, &cos_t, &neg_sin_t, 4, 1, 2);
+        fft_radix2_stage_base(&mut re, &mut im, &cos_t, &neg_sin_t, 4, 2, 1);
+        let d = dit2_step_nofma64(1.0, 0.0, 2.0, 0.0, 1.0, 0.0);
+        assert_eq!(d.0.0, 3.0);
+        assert_eq!(re[0], 10.0);
+        assert_eq!(re[1], -1.0);
+        assert_eq!(im[1], 1.0);
+        assert_eq!(re[2], -4.0);
+        assert_eq!(re[3], -1.0);
+        assert_eq!(im[3], -1.0);
+    }
+}

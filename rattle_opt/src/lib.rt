@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI FFI bridge (`battledrones_bridge`) exporting proved reference (`battledrones_base`)
+//! and radix-4/radix-2 optimized (`battledrones_opt`) FFT stage kernels.
+
+use battledrones_base::{fft_bitrev_base, fft_radix2_stage_base};
+use battledrones_opt::{
+    fft_bitrev_swap_opt, fft_radix2_stage_opt, fft_radix4_stage_fwd_opt, fft_radix4_stage_inv_opt,
+    fft_stage12_fwd_opt, fft_stage12_inv_opt, fft_stage1_only_opt, fft_stage2_only_fwd_opt,
+    fft_stage2_only_inv_opt,
+};
+
+ghost { from native.List use get_or };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_bitrev_base(re: &mut [f64], im: &mut [f64], rev: &[u32], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (length rev.now ≡ n) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_bitrev_base(re, im, rev, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_radix2_stage_base(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sgn_sin_t: &[f64],
+    n: usize,
+    half: usize,
+    step: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < half)
+        × (0 < step)
+        × (half * 2 ≤ n)
+        × (n % (half * 2) ≡ 0)
+        × (half * step ≤ length cos_t.now)
+        × (half * step ≤ length sgn_sin_t.now)
+        × (n < 1073741824)
+        × (step ≤ n)
+    }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_radix2_stage_base(re, im, cos_t, sgn_sin_t, n, half, step);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_bitrev_swap_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    pairs: &[u32],
+    pair_count: usize,
+)
+    requires {
+        (length re.old ≡ length im.old)
+        × (pair_count * 2 ≤ length pairs.now)
+        × (pair_count < 1073741824)
+        × ((k : ℕ) → k < pair_count * 2 → get_or pairs.now k 0 < length re.old)
+    }
+    ensures { (length re.new ≡ length re.old) × (length im.new ≡ length im.old) }
+{
+    fft_bitrev_swap_opt(re, im, pairs, pair_count);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_stage1_only_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (n % 2 ≡ 0) × (n < 1073741824) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_stage1_only_opt(re, im, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_stage2_only_fwd_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (n % 4 ≡ 0) × (n < 1073741824) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_stage2_only_fwd_opt(re, im, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_stage2_only_inv_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (n % 4 ≡ 0) × (n < 1073741824) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_stage2_only_inv_opt(re, im, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_stage12_fwd_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (n % 4 ≡ 0) × (n < 1073741824) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_stage12_fwd_opt(re, im, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_stage12_inv_opt(re: &mut [f64], im: &mut [f64], n: usize)
+    requires { (length re.old ≡ n) × (length im.old ≡ n) × (n % 4 ≡ 0) × (n < 1073741824) }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_stage12_inv_opt(re, im, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_radix4_stage_fwd_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    neg_sin_t: &[f64],
+    n: usize,
+    q: usize,
+    step4: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < q)
+        × (0 < step4)
+        × (q * 4 ≤ n)
+        × (n % (q * 4) ≡ 0)
+        × (q * step4 * 3 ≤ length cos_t.now)
+        × (q * step4 * 3 ≤ length neg_sin_t.now)
+        × (n < 536870912)
+        × (step4 ≤ n)
+    }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_radix4_stage_fwd_opt(re, im, cos_t, neg_sin_t, n, q, step4);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_radix4_stage_inv_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sin_t: &[f64],
+    n: usize,
+    q: usize,
+    step4: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < q)
+        × (0 < step4)
+        × (q * 4 ≤ n)
+        × (n % (q * 4) ≡ 0)
+        × (q * step4 * 3 ≤ length cos_t.now)
+        × (q * step4 * 3 ≤ length sin_t.now)
+        × (n < 536870912)
+        × (step4 ≤ n)
+    }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_radix4_stage_inv_opt(re, im, cos_t, sin_t, n, q, step4);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bd_fft_radix2_stage_opt(
+    re: &mut [f64],
+    im: &mut [f64],
+    cos_t: &[f64],
+    sgn_sin_t: &[f64],
+    n: usize,
+    half: usize,
+    step: usize,
+)
+    requires {
+        (length re.old ≡ n)
+        × (length im.old ≡ n)
+        × (0 < half)
+        × (0 < step)
+        × (half * 2 ≤ n)
+        × (n % (half * 2) ≡ 0)
+        × (half * step ≤ length cos_t.now)
+        × (half * step ≤ length sgn_sin_t.now)
+        × (n < 1073741824)
+        × (step ≤ n)
+    }
+    ensures { (length re.new ≡ n) × (length im.new ≡ n) }
+{
+    fft_radix2_stage_opt(re, im, cos_t, sgn_sin_t, n, half, step);
+}

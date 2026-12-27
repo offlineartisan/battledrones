@@ -1,0 +1,32 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.battledrones_base.crate.given use fft_bitrev_base-given, fft_radix2_stage_base-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub fft_bitrev_base {𝓁} : fft_bitrev_base-given {𝓁, _}
+fft_bitrev_base = record {
+  bitrev = λ now.
+    (now.i ≤ now.n)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  bitrev-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_radix2_stage_base {𝓁} : fft_radix2_stage_base-given {𝓁, _}
+fft_radix2_stage_base = record {
+  outer = λ now.
+    (now.i ≤ now.n)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  outer-measure = λ now. now.n - now.i;
+  inner = λ now.
+    (now.k ≤ now.half)
+    × (now.t ≡ now.k * now.step)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  inner-measure = λ now. now.half - now.k;
+}

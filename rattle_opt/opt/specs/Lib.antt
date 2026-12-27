@@ -1,0 +1,153 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Specifications for `battledrones_opt`: zero-multiply fused stage 1+2,
+-- unit-twiddle (`k = 0`) radix-4 DIT butterfly, twiddled radix-4 DIT butterfly
+-- (exact IEEE-754 binary64 non-FMA and exact ℚ), reusing `battledrones_base` and `dsp_core`.
+
+pub from Rattle.battledrones_base.specs use
+    bd_dit2_nofma64, bd_stage12_ref_fwd, bd_stage12_ref_inv, bd_two_stage_fwd_q_y0i,
+    bd_two_stage_fwd_q_y0r, bd_two_stage_fwd_q_y1i, bd_two_stage_fwd_q_y1r, bd_two_stage_fwd_q_y2i,
+    bd_two_stage_fwd_q_y2r, bd_two_stage_fwd_q_y3i, bd_two_stage_fwd_q_y3r, bd_two_stage_inv_q_y0i,
+    bd_two_stage_inv_q_y0r, bd_two_stage_inv_q_y1i, bd_two_stage_inv_q_y1r, bd_two_stage_inv_q_y2i,
+    bd_two_stage_inv_q_y2r, bd_two_stage_inv_q_y3i, bd_two_stage_inv_q_y3r, clane_f64, cmul64,
+    cmul_q_im, cmul_q_re, dft2_64, lane_f64, magsq_q
+
+from RattleIeee.Float use Float
+from reals.Rational.Rat use ℚ, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+
+-- Twiddled DIT radix-4 butterfly (forward, non-FMA IEEE-754 binary64):
+--   t1 = cmul64(x1, w2); t2 = cmul64(x2, w1); t3 = cmul64(x3, w3);
+--   (y0, y1, y2, y3) = stage12_fwd(x0, t1, t2, t3).
+abbrev pub bd_radix4_dit_fwd :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_radix4_dit_fwd x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    let t1 = cmul64 x1r x1i w2r w2i in
+    let t2 = cmul64 x2r x2i w1r w1i in
+    let t3 = cmul64 x3r x3i w3r w3i in
+    bd_stage12_ref_fwd x0r x0i t1.0 t1.1 t2.0 t2.1 t3.0 t3.1
+
+-- Twiddled DIT radix-4 butterfly (inverse, non-FMA IEEE-754 binary64):
+--   t1 = cmul64(x1, w2); t2 = cmul64(x2, w1); t3 = cmul64(x3, w3);
+--   (y0, y1, y2, y3) = stage12_inv(x0, t1, t2, t3).
+abbrev pub bd_radix4_dit_inv :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_radix4_dit_inv x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    let t1 = cmul64 x1r x1i w2r w2i in
+    let t2 = cmul64 x2r x2i w1r w1i in
+    let t3 = cmul64 x3r x3i w3r w3i in
+    bd_stage12_ref_inv x0r x0i t1.0 t1.1 t2.0 t2.1 t3.0 t3.1
+
+-- Exact ℚ zero-multiply stage 1+2 / k=0 radix-4 DIT butterfly (forward).
+abbrev pub bd_stage12_fwd_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y0r x0r x1r x2r x3r = (x0r +ℚ x1r) +ℚ (x2r +ℚ x3r)
+
+abbrev pub bd_stage12_fwd_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y0i x0i x1i x2i x3i = (x0i +ℚ x1i) +ℚ (x2i +ℚ x3i)
+
+abbrev pub bd_stage12_fwd_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y1r x0r x1r x2i x3i = (x0r -ℚ x1r) +ℚ (x2i -ℚ x3i)
+
+abbrev pub bd_stage12_fwd_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y1i x0i x1i x2r x3r = (x0i -ℚ x1i) -ℚ (x2r -ℚ x3r)
+
+abbrev pub bd_stage12_fwd_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y2r x0r x1r x2r x3r = (x0r +ℚ x1r) -ℚ (x2r +ℚ x3r)
+
+abbrev pub bd_stage12_fwd_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y2i x0i x1i x2i x3i = (x0i +ℚ x1i) -ℚ (x2i +ℚ x3i)
+
+abbrev pub bd_stage12_fwd_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y3r x0r x1r x2i x3i = (x0r -ℚ x1r) -ℚ (x2i -ℚ x3i)
+
+abbrev pub bd_stage12_fwd_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_fwd_q_y3i x0i x1i x2r x3r = (x0i -ℚ x1i) +ℚ (x2r -ℚ x3r)
+
+-- Exact ℚ zero-multiply stage 1+2 / k=0 radix-4 DIT butterfly (inverse).
+abbrev pub bd_stage12_inv_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y0r = bd_stage12_fwd_q_y0r
+
+abbrev pub bd_stage12_inv_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y0i = bd_stage12_fwd_q_y0i
+
+abbrev pub bd_stage12_inv_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y1r x0r x1r x2i x3i = (x0r -ℚ x1r) -ℚ (x2i -ℚ x3i)
+
+abbrev pub bd_stage12_inv_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y1i x0i x1i x2r x3r = (x0i -ℚ x1i) +ℚ (x2r -ℚ x3r)
+
+abbrev pub bd_stage12_inv_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y2r = bd_stage12_fwd_q_y2r
+
+abbrev pub bd_stage12_inv_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y2i = bd_stage12_fwd_q_y2i
+
+abbrev pub bd_stage12_inv_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y3r x0r x1r x2i x3i = (x0r -ℚ x1r) +ℚ (x2i -ℚ x3i)
+
+abbrev pub bd_stage12_inv_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ
+bd_stage12_inv_q_y3i x0i x1i x2r x3r = (x0i -ℚ x1i) -ℚ (x2r -ℚ x3r)
+
+-- Exact ℚ twiddled DIT radix-4 butterfly (forward).
+abbrev pub bd_radix4_dit_fwd_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y0r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y0r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y0i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y0i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y1r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y1r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y1i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y1i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y2r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y2r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y2i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y2i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y3r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y3r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_fwd_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_fwd_q_y3i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_fwd_q_y3i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)
+
+-- Exact ℚ twiddled DIT radix-4 butterfly (inverse).
+abbrev pub bd_radix4_dit_inv_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y0r = bd_radix4_dit_fwd_q_y0r
+
+abbrev pub bd_radix4_dit_inv_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y0i = bd_radix4_dit_fwd_q_y0i
+
+abbrev pub bd_radix4_dit_inv_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y1r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_inv_q_y1r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_inv_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y1i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_inv_q_y1i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_inv_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y2r = bd_radix4_dit_fwd_q_y2r
+
+abbrev pub bd_radix4_dit_inv_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y2i = bd_radix4_dit_fwd_q_y2i
+
+abbrev pub bd_radix4_dit_inv_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y3r x0r _ x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_inv_q_y3r x0r (cmul_q_re x1r x1i w2r w2i) (cmul_q_im x2r x2i w1r w1i) (cmul_q_im x3r x3i w3r w3i)
+
+abbrev pub bd_radix4_dit_inv_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_radix4_dit_inv_q_y3i _ x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i w3r w3i =
+    bd_stage12_inv_q_y3i x0i (cmul_q_im x1r x1i w2r w2i) (cmul_q_re x2r x2i w1r w1i) (cmul_q_re x3r x3i w3r w3i)

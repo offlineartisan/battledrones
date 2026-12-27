@@ -1,0 +1,120 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.battledrones_opt.crate.given use
+    fft_bitrev_swap_opt-given, fft_radix2_stage_opt-given, fft_radix4_stage_fwd_opt-given,
+    fft_radix4_stage_inv_opt-given, fft_stage12_fwd_opt-given, fft_stage12_inv_opt-given,
+    fft_stage1_only_opt-given, fft_stage2_only_fwd_opt-given, fft_stage2_only_inv_opt-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub fft_bitrev_swap_opt {𝓁} : fft_bitrev_swap_opt-given {𝓁, _}
+fft_bitrev_swap_opt = record {
+  swaps = λ now.
+    (now.p ≤ now.total)
+    × (now.p % 2 ≡ 0)
+    × (length now.re.old ≡ length now.args.re.old)
+    × (length now.im.old ≡ length now.args.re.old);
+  swaps-measure = λ now. now.total - now.p;
+}
+
+abbrev pub fft_stage1_only_opt {𝓁} : fft_stage1_only_opt-given {𝓁, _}
+fft_stage1_only_opt = record {
+  s1 = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 2 ≡ 0)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  s1-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_stage2_only_fwd_opt {𝓁} : fft_stage2_only_fwd_opt-given {𝓁, _}
+fft_stage2_only_fwd_opt = record {
+  s2f = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 4 ≡ 0)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  s2f-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_stage2_only_inv_opt {𝓁} : fft_stage2_only_inv_opt-given {𝓁, _}
+fft_stage2_only_inv_opt = record {
+  s2i = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 4 ≡ 0)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  s2i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_stage12_fwd_opt {𝓁} : fft_stage12_fwd_opt-given {𝓁, _}
+fft_stage12_fwd_opt = record {
+  s12f = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 4 ≡ 0)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  s12f-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_stage12_inv_opt {𝓁} : fft_stage12_inv_opt-given {𝓁, _}
+fft_stage12_inv_opt = record {
+  s12i = λ now.
+    (now.i ≤ now.n)
+    × (now.i % 4 ≡ 0)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  s12i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fft_radix4_stage_fwd_opt {𝓁} : fft_radix4_stage_fwd_opt-given {𝓁, _}
+fft_radix4_stage_fwd_opt = record {
+  r4f_outer = λ now.
+    (now.i ≤ now.n)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r4f_outer-measure = λ now. now.n - now.i;
+  r4f_inner = λ now.
+    (now.k ≤ now.q)
+    × (now.t1 ≡ now.k * now.step4)
+    × (now.t2 ≡ now.t1 * 2)
+    × (now.t3 ≡ now.t1 * 3)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r4f_inner-measure = λ now. now.q - now.k;
+}
+
+abbrev pub fft_radix4_stage_inv_opt {𝓁} : fft_radix4_stage_inv_opt-given {𝓁, _}
+fft_radix4_stage_inv_opt = record {
+  r4i_outer = λ now.
+    (now.i ≤ now.n)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r4i_outer-measure = λ now. now.n - now.i;
+  r4i_inner = λ now.
+    (now.k ≤ now.q)
+    × (now.t1 ≡ now.k * now.step4)
+    × (now.t2 ≡ now.t1 * 2)
+    × (now.t3 ≡ now.t1 * 3)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r4i_inner-measure = λ now. now.q - now.k;
+}
+
+abbrev pub fft_radix2_stage_opt {𝓁} : fft_radix2_stage_opt-given {𝓁, _}
+fft_radix2_stage_opt = record {
+  r2_outer = λ now.
+    (now.i ≤ now.n)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r2_outer-measure = λ now. now.n - now.i;
+  r2_inner = λ now.
+    (now.k ≤ now.half)
+    × (now.t ≡ now.k * now.step)
+    × (length now.re.old ≡ now.n)
+    × (length now.im.old ≡ now.n);
+  r2_inner-measure = λ now. now.half - now.k;
+}

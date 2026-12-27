@@ -1,0 +1,187 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Specifications for `battledrones_base`: reference non-FMA IEEE-754 binary64
+-- radix-2 DIT butterfly, two-stage radix-2 composition, and exact stage 1+2 composition.
+-- Reuses `dsp_core` primitives (`cmul64`, `dft2_64`, `dit_butterfly_q_*`, `lane_f64`, `clane_f64`).
+
+pub from Rattle.dsp_core.specs use
+    clane_f64, cmul64, cmul_q_im, cmul_q_re, dft2_64, dft2_q_y0i, dft2_q_y0r, dft2_q_y1i,
+    dft2_q_y1r, dit_butterfly_q_y0i, dit_butterfly_q_y0r, dit_butterfly_q_y1i, dit_butterfly_q_y1r,
+    lane_f64, magsq_q
+
+from RattleIeee.Arithmetic use add, sub
+from RattleIeee.Float use Float, binary64, neg
+from reals.Rational.Rat use ℚ, 𝟘, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+
+-- Non-FMA binary64 twiddled radix-2 DIT butterfly matching JavaScript/ECMA-262:
+--   t = cmul64(x1, w);  y0 = x0 + t;  y1 = x0 - t.
+abbrev pub bd_dit2_nofma64 :
+    Float → Float → Float → Float → Float → Float → ((Float × Float) × (Float × Float))
+bd_dit2_nofma64 x0r x0i x1r x1i wr wi =
+    let t = cmul64 x1r x1i wr wi in
+    dft2_64 x0r x0i t.0 t.1
+
+-- Reference pass 1 (len=2, W=1) + pass 2 (len=4, W={1, -j}) forward composition.
+abbrev pub bd_stage12_ref_fwd :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_stage12_ref_fwd x0r x0i x1r x1i x2r x2i x3r x3i =
+    let p01 = dft2_64 x0r x0i x1r x1i in
+    let p23 = dft2_64 x2r x2i x3r x3i in
+    let u0 = p01.0 in
+    let u1 = p01.1 in
+    let u2 = p23.0 in
+    let u3 = p23.1 in
+    let y02 = dft2_64 u0.0 u0.1 u2.0 u2.1 in
+    ( y02.0
+    , (add binary64 u1.0 u3.1, sub binary64 u1.1 u3.0)
+    , y02.1
+    , (sub binary64 u1.0 u3.1, add binary64 u1.1 u3.0)
+    )
+
+-- Reference pass 1 (len=2, W=1) + pass 2 (len=4, W={1, +j}) inverse composition.
+abbrev pub bd_stage12_ref_inv :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_stage12_ref_inv x0r x0i x1r x1i x2r x2i x3r x3i =
+    let p01 = dft2_64 x0r x0i x1r x1i in
+    let p23 = dft2_64 x2r x2i x3r x3i in
+    let u0 = p01.0 in
+    let u1 = p01.1 in
+    let u2 = p23.0 in
+    let u3 = p23.1 in
+    let y02 = dft2_64 u0.0 u0.1 u2.0 u2.1 in
+    ( y02.0
+    , (sub binary64 u1.0 u3.1, add binary64 u1.1 u3.0)
+    , y02.1
+    , (add binary64 u1.0 u3.1, sub binary64 u1.1 u3.0)
+    )
+
+-- Reference two-stage radix-2 DIT composition (forward: pass p with w2, pass p+1 with w1 and (-j)*w1).
+abbrev pub bd_two_stage_radix2_fwd :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_two_stage_radix2_fwd x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let p01 = bd_dit2_nofma64 x0r x0i x1r x1i w2r w2i in
+    let p23 = bd_dit2_nofma64 x2r x2i x3r x3i w2r w2i in
+    let a0 = p01.0 in
+    let a1 = p01.1 in
+    let a2 = p23.0 in
+    let a3 = p23.1 in
+    let y02 = bd_dit2_nofma64 a0.0 a0.1 a2.0 a2.1 w1r w1i in
+    let y13 = bd_dit2_nofma64 a1.0 a1.1 a3.0 a3.1 w1i (neg w1r) in
+    (y02.0, y13.0, y02.1, y13.1)
+
+-- Reference two-stage radix-2 DIT composition (inverse: pass p with w2, pass p+1 with w1 and (+j)*w1).
+abbrev pub bd_two_stage_radix2_inv :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+bd_two_stage_radix2_inv x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let p01 = bd_dit2_nofma64 x0r x0i x1r x1i w2r w2i in
+    let p23 = bd_dit2_nofma64 x2r x2i x3r x3i w2r w2i in
+    let a0 = p01.0 in
+    let a1 = p01.1 in
+    let a2 = p23.0 in
+    let a3 = p23.1 in
+    let y02 = bd_dit2_nofma64 a0.0 a0.1 a2.0 a2.1 w1r w1i in
+    let y13 = bd_dit2_nofma64 a1.0 a1.1 a3.0 a3.1 (neg w1i) w1r in
+    (y02.0, y13.0, y02.1, y13.1)
+
+-- Exact ℚ two-stage radix-2 DIT composition (forward: (-j)*w1 = (w1i, -w1r)).
+abbrev pub bd_two_stage_fwd_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y0r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a0r = dit_butterfly_q_y0r x0r x1r x1i w2r w2i in
+    let a2r = dit_butterfly_q_y0r x2r x3r x3i w2r w2i in
+    let a2i = dit_butterfly_q_y0i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0r a0r a2r a2i w1r w1i
+
+abbrev pub bd_two_stage_fwd_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y0i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a0i = dit_butterfly_q_y0i x0i x1r x1i w2r w2i in
+    let a2r = dit_butterfly_q_y0r x2r x3r x3i w2r w2i in
+    let a2i = dit_butterfly_q_y0i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0i a0i a2r a2i w1r w1i
+
+abbrev pub bd_two_stage_fwd_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y1r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1r = dit_butterfly_q_y1r x0r x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0r a1r a3r a3i w1i (𝟘 -ℚ w1r)
+
+abbrev pub bd_two_stage_fwd_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y1i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1i = dit_butterfly_q_y1i x0i x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0i a1i a3r a3i w1i (𝟘 -ℚ w1r)
+
+abbrev pub bd_two_stage_fwd_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y2r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a0r = dit_butterfly_q_y0r x0r x1r x1i w2r w2i in
+    let a2r = dit_butterfly_q_y0r x2r x3r x3i w2r w2i in
+    let a2i = dit_butterfly_q_y0i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1r a0r a2r a2i w1r w1i
+
+abbrev pub bd_two_stage_fwd_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y2i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a0i = dit_butterfly_q_y0i x0i x1r x1i w2r w2i in
+    let a2r = dit_butterfly_q_y0r x2r x3r x3i w2r w2i in
+    let a2i = dit_butterfly_q_y0i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1i a0i a2r a2i w1r w1i
+
+abbrev pub bd_two_stage_fwd_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y3r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1r = dit_butterfly_q_y1r x0r x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1r a1r a3r a3i w1i (𝟘 -ℚ w1r)
+
+abbrev pub bd_two_stage_fwd_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_fwd_q_y3i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1i = dit_butterfly_q_y1i x0i x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1i a1i a3r a3i w1i (𝟘 -ℚ w1r)
+
+-- Exact ℚ two-stage radix-2 DIT composition (inverse: (+j)*w1 = (-w1i, w1r)).
+abbrev pub bd_two_stage_inv_q_y0r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y0r = bd_two_stage_fwd_q_y0r
+
+abbrev pub bd_two_stage_inv_q_y0i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y0i = bd_two_stage_fwd_q_y0i
+
+abbrev pub bd_two_stage_inv_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y1r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1r = dit_butterfly_q_y1r x0r x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0r a1r a3r a3i (𝟘 -ℚ w1i) w1r
+
+abbrev pub bd_two_stage_inv_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y1i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1i = dit_butterfly_q_y1i x0i x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y0i a1i a3r a3i (𝟘 -ℚ w1i) w1r
+
+abbrev pub bd_two_stage_inv_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y2r = bd_two_stage_fwd_q_y2r
+
+abbrev pub bd_two_stage_inv_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y2i = bd_two_stage_fwd_q_y2i
+
+abbrev pub bd_two_stage_inv_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y3r x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1r = dit_butterfly_q_y1r x0r x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1r a1r a3r a3i (𝟘 -ℚ w1i) w1r
+
+abbrev pub bd_two_stage_inv_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+bd_two_stage_inv_q_y3i x0r x0i x1r x1i x2r x2i x3r x3i w1r w1i w2r w2i =
+    let a1i = dit_butterfly_q_y1i x0i x1r x1i w2r w2i in
+    let a3r = dit_butterfly_q_y1r x2r x3r x3i w2r w2i in
+    let a3i = dit_butterfly_q_y1i x2i x3r x3i w2r w2i in
+    dit_butterfly_q_y1i a1i a3r a3i (𝟘 -ℚ w1i) w1r

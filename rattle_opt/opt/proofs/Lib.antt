@@ -1,0 +1,45 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Radix4Algebra
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.battledrones_opt.crate.needs use
+    fft_radix2_stage_opt-prove-goal, fft_radix4_stage_fwd_opt-prove-goal,
+    fft_radix4_stage_inv_opt-prove-goal
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from native.List use elements, get_elem?-eq-get_or, lengths
+from native.Nat use mul-le-mul_right
+
+pub bd_opt_mul_lt : (k m s : ℕ) → k < m → 0 < s → k * s < m * s
+bd_opt_mul_lt k m s hk hs =
+    let h1 : suc k * s ≤ m * s = mul-le-mul_right s hk in
+    omega only (h1, hs)
+
+pub ruleset default_tactic = (auto, with_elements, canon, elements, get_elem?-eq-get_or, lengths)
+
+pub fft_radix4_stage_fwd_opt-prove {𝓁} : fft_radix4_stage_fwd_opt-prove-goal {𝓁}
+fft_radix4_stage_fwd_opt-prove known =
+    let hk = known.r4f_inner-test.is in
+    let hs = known.requires.3 in
+    let ht = known.r4f_inner.invariant.1 in
+    let hlt = bd_opt_mul_lt known.r4f_inner.k known.args.q known.args.step4 hk hs in
+    omega only (ht, hlt)
+
+pub fft_radix4_stage_inv_opt-prove {𝓁} : fft_radix4_stage_inv_opt-prove-goal {𝓁}
+fft_radix4_stage_inv_opt-prove known =
+    let hk = known.r4i_inner-test.is in
+    let hs = known.requires.3 in
+    let ht = known.r4i_inner.invariant.1 in
+    let hlt = bd_opt_mul_lt known.r4i_inner.k known.args.q known.args.step4 hk hs in
+    omega only (ht, hlt)
+
+pub fft_radix2_stage_opt-prove {𝓁} : fft_radix2_stage_opt-prove-goal {𝓁}
+fft_radix2_stage_opt-prove known =
+    let hk = known.r2_inner-test.is in
+    let hs = known.requires.3 in
+    let ht = known.r2_inner.invariant.1 in
+    let hlt = bd_opt_mul_lt known.r2_inner.k known.args.half known.args.step hk hs in
+    omega only (ht, hlt)

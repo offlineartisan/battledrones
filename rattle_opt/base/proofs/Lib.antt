@@ -1,0 +1,25 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.battledrones_base.crate.needs use fft_radix2_stage_base-prove-goal
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from native.List use elements, lengths
+from native.Nat use mul-le-mul_right
+
+pub bd_base_mul_lt : (k m s : ℕ) → k < m → 0 < s → k * s < m * s
+bd_base_mul_lt k m s hk hs =
+    let h1 : suc k * s ≤ m * s = mul-le-mul_right s hk in
+    omega only (h1, hs)
+
+pub ruleset default_tactic = (auto, with_elements, canon, elements, lengths)
+
+pub fft_radix2_stage_base-prove {𝓁} : fft_radix2_stage_base-prove-goal {𝓁}
+fft_radix2_stage_base-prove known =
+    let hk = known.inner-test.is in
+    let hs = known.requires.3 in
+    let ht = known.inner.invariant.1 in
+    let hlt = bd_base_mul_lt known.inner.k known.args.half known.args.step hk hs in
+    omega only (ht, hlt)
